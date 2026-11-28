@@ -122,7 +122,7 @@ jobs:
           # scarce/slow to schedule. Apple Silicon builds cover current Macs;
           # Intel Macs can run the arm64 build under Rosetta 2 if needed.)
           - name: macos-aarch64
-            os: macos-14
+            os: macos-15
             target: aarch64-apple-darwin
             linux_pkg: false
             cross: false
