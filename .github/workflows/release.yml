@@ -11,7 +11,7 @@ on:
   # Also still runs when a matching tag is pushed directly.
   push:
     tags:
-      - "v*"
+      - "[0-9]+.[0-9]+.[0-9]+"
 
 env:
   CARGO_TERM_COLOR: always
@@ -83,7 +83,7 @@ jobs:
             # Keep Cargo.lock in sync with the new version if it tracks the crate.
             cargo update -p tagtiger-gui --precise "$VERSION" 2>/dev/null || true
             git add Cargo.toml Cargo.lock 2>/dev/null || git add Cargo.toml
-            git commit -m "Release v$VERSION: bump workspace version"
+            git commit -m "Release $VERSION: bump workspace version"
             git push origin HEAD:${GITHUB_REF_NAME}
           fi
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -412,7 +412,7 @@ jobs:
     needs: [prepare, build]
     runs-on: ubuntu-latest
     # Publish when a tag was pushed, or when manually dispatched with a version.
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -423,16 +423,16 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha || github.ref }}
 
       # Resolve the release tag. On a tag push, use the pushed tag. On manual
-      # dispatch, normalize the input to a `vX.Y.Z` tag.
+      # dispatch, normalize the input to an `X.Y.Z` tag (no leading v).
       - name: Resolve release tag
         id: tag
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             VERSION="${{ github.event.inputs.version }}"
             VERSION="${VERSION#v}"          # strip a leading v if present
-            TAG="v${VERSION}"
+            TAG="${VERSION}"
           else
-            TAG="${GITHUB_REF#refs/tags/}"  # e.g. refs/tags/v1.0.0 -> v1.0.0
+            TAG="${GITHUB_REF#refs/tags/}"  # e.g. refs/tags/1.0.0 -> 1.0.0
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Release tag: $TAG"
