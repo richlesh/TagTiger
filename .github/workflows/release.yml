@@ -146,6 +146,35 @@ jobs:
           # (the pushed tag's commit) otherwise.
           ref: ${{ needs.prepare.outputs.sha || github.ref }}
 
+      # On a tag push there is no bump commit (prepare is skipped), so stamp the
+      # tag's version (optional leading "v") into Cargo.toml for this build only.
+      # CARGO_PKG_VERSION then feeds the About box, and the macOS/Windows
+      # packaging read the same value. Not committed.
+      - name: Set version from pushed tag
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          v = re.sub(r"^v", "", os.environ["TAG"])
+          if not re.match(r"^\d+\.\d+\.\d+", v):
+              sys.exit(f"::error::Invalid version '{v}' in tag (expected X.Y.Z).")
+          lines = open("Cargo.toml").read().split("\n")
+          in_wp = done = False
+          for i, line in enumerate(lines):
+              if re.match(r"^\s*\[", line):
+                  in_wp = bool(re.match(r"^\s*\[workspace\.package\]\s*$", line))
+              elif in_wp and not done and re.match(r"^\s*version\s*=", line):
+                  lines[i] = f'version = "{v}"'
+                  done = True
+          if not done:
+              sys.exit("::error::No [workspace.package] version found in Cargo.toml")
+          open("Cargo.toml", "w").write("\n".join(lines))
+          print(f"Set [workspace.package] version to {v}")
+          PY
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
