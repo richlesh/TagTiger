@@ -9,12 +9,14 @@
 //! ```
 //!
 //! Settings (including the saved license) persist to
-//! `~/.tagtiger-settings.json`.
+//! `~/.config/glowingcat/tagtiger-settings.json` (migrated from the legacy
+//! `~/.tagtiger-settings.json` on first use).
 
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use crate::license::LICENSE_SALT;
 
@@ -111,12 +113,65 @@ pub const SMALL_FONT_PX: f32 = 12.0;
 pub const MEDIUM_FONT_PX: f32 = 15.0;
 pub const LARGE_FONT_PX: f32 = 18.0;
 
+/// Create `dir` (and parents) and restrict it to the owner (0700 on Unix).
+/// Best effort: failures are ignored and surface later as load/save errors.
+fn ensure_private_dir(dir: &Path) {
+    let _ = std::fs::create_dir_all(dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+/// Write `data` to `path`, creating it owner-only (0600 on Unix).
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    f.write_all(data)
+}
+
+/// One-time migration: if `new` doesn't exist but `legacy` does, move it
+/// (rename, falling back to copy + remove) and restrict it to 0600.
+fn migrate_legacy(legacy: &Path, new: &Path) {
+    if new.exists() || !legacy.is_file() {
+        return;
+    }
+    if std::fs::rename(legacy, new).is_err() {
+        if std::fs::copy(legacy, new).is_err() {
+            return;
+        }
+        let _ = std::fs::remove_file(legacy);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
 impl Settings {
-    /// Path to `~/.tagtiger-settings.json` (falls back to the current dir if
-    /// the home directory can't be resolved).
+    /// Path to `~/.config/glowingcat/tagtiger-settings.json` (falls back to the
+    /// current dir if the home directory can't be resolved). Creates the config
+    /// dir (0700 on Unix) and migrates the legacy `~/.tagtiger-settings.json`
+    /// the first time it is resolved.
     pub fn path() -> PathBuf {
-        let mut p = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        p.push(".tagtiger-settings.json");
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let dir = home.join(".config").join("glowingcat");
+        ensure_private_dir(&dir);
+        let p = dir.join("tagtiger-settings.json");
+        migrate_legacy(&home.join(".tagtiger-settings.json"), &p);
         p
     }
 
@@ -131,7 +186,7 @@ impl Settings {
     /// Persist settings to disk (best-effort; returns any IO/serialize error).
     pub fn save(&self) -> std::io::Result<()> {
         let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(Self::path(), json)
+        write_private(&Self::path(), json.as_bytes())
     }
 
     /// Whether the saved license is currently valid.
@@ -274,5 +329,37 @@ mod tests {
             };
             assert_eq!(s.font_size_index(), i);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_settings_migrate_with_private_perms() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("tagtiger-mig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let legacy = root.join(".tagtiger-settings.json");
+        std::fs::write(&legacy, b"{\"theme\":\"Light\"}").unwrap();
+        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let dir = root.join(".config").join("glowingcat");
+        ensure_private_dir(&dir);
+        let new = dir.join("tagtiger-settings.json");
+        migrate_legacy(&legacy, &new);
+
+        assert!(!legacy.exists());
+        assert_eq!(std::fs::read(&new).unwrap(), b"{\"theme\":\"Light\"}");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&new), 0o600);
+
+        // An existing new file is never overwritten by a legacy one.
+        std::fs::write(&legacy, b"old").unwrap();
+        migrate_legacy(&legacy, &new);
+        assert_eq!(std::fs::read(&new).unwrap(), b"{\"theme\":\"Light\"}");
+
+        write_private(&new, b"{}").unwrap();
+        assert_eq!(mode(&new), 0o600);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

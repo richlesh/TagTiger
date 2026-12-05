@@ -129,7 +129,7 @@ date, summary, and stills.
 
 ### License
 
-TagTiger is donationware. Enter a license key via **Help ▸ License Key…** (email + key); it's validated and saved to `~/.tagtiger-settings.json`. A valid license
+TagTiger is donationware. Enter a license key via **Help ▸ License Key…** (email + key); it's validated and saved to `~/.config/glowingcat/tagtiger-settings.json`. A valid license
 suppresses the startup splash and shows a thank-you in **Help ▸ About**.
 Unlicensed use shows the splash on startup and again every 5 tag-write
 operations.
