@@ -23,9 +23,10 @@ import {
 } from "std-widgets.slint";
 import { Theme, Hyperlink, DialogScrim, ClipField } from "@glowingcat/theme.slint";
 import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
+import { Swatch, HlCell } from "@glowingcat/highlight.slint";
 
 // Re-export the kit's Theme so Rust can push the OS colors into it.
-export { Theme }
+export { Theme, Swatch }
 
 // Clipboard focus context: which target Cut/Copy/Paste act on, so the Edit menu
 // items enable/route correctly.
@@ -530,6 +531,14 @@ export component MainWindow inherits Window {
     in property <string> license-msg;
     in property <bool> show-settings: false;
     in-out property <string> settings-token;
+    // Settings > Highlight: the color for the theme chosen in the dialog
+    // (blank hex = follow the OS), and the palette swatches.
+    in property <string> settings-hl-hex;
+    in property <color> settings-hl-color;
+    in property <[Swatch]> highlight-presets: [];
+    callback highlight-hex-edited(string);
+    callback highlight-picked(string);
+    callback highlight-reset();
     // Theme selector: 0 = Light, 1 = Dark (matches the Settings ComboBox model).
     in-out property <int> settings-theme-index: 1;
     // Font size selector: 0 = System, 1 = Small, 2 = Medium, 3 = Large.
@@ -1435,6 +1444,20 @@ export component MainWindow inherits Window {
             text: "To get a TMDB API Read Access Token…";
             url: "https://www.themoviedb.org/settings/api";
             open-url(u) => { root.open-url(u); }
+        }
+        HlCell {
+            label: "Highlight (" + (root.settings-theme-index == 1 ? "Dark" : "Light") + " theme)";
+            swatch: root.settings-hl-color;
+            hex: root.settings-hl-hex;
+            placeholder: "System";
+            presets: root.highlight-presets;
+            hex-edited(t) => { root.highlight-hex-edited(t); }
+            picked(h) => { root.highlight-picked(h); }
+        }
+        HorizontalBox {
+            padding: 0px;
+            alignment: start;
+            Button { text: "Use System Color"; clicked => { root.highlight-reset(); } }
         }
     }
 

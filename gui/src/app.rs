@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+use glowingcat_rust_kit::highlight::{self, UserHighlight};
 use slint::{Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 use tagtiger_core::model::{Definition, MediaMetadata, ProviderId, SearchResult, VideoKind};
 
@@ -208,6 +209,8 @@ struct Controller {
     /// Font Size index (0=System) when the Settings dialog was opened, so
     /// Cancel can revert a live preview.
     font_index_before_settings: i32,
+    /// Highlight colors being edited in Settings (stored on Save).
+    hl_edit: UserHighlight,
     /// One-shot timer that auto-dismisses the "Update complete" dialog after a
     /// few seconds. Held so it lives long enough to fire.
     complete_timer: slint::Timer,
@@ -274,6 +277,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         theme_before_settings: true,
         tv_tree: TvTree::default(),
         font_index_before_settings: 0,
+        hl_edit: UserHighlight::default(),
         show_poster_cache: std::collections::HashMap::new(),
         active_poster_show: None,
         complete_timer: slint::Timer::default(),
@@ -305,6 +309,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // the chosen accent + selection colors). Falls back to Slint's Palette
     // defaults when unavailable.
     apply_system_colors(&window);
+    {
+        let c = ctrl.borrow();
+        apply_highlight(&window, &c.settings.highlight, c.settings.theme_is_dark());
+    }
+    window.set_highlight_presets(highlight_presets());
 
     wire_callbacks(&window, &ctrl);
 
@@ -476,6 +485,8 @@ fn wire_callbacks(window: &MainWindow, ctrl: &Rc<RefCell<Controller>>) {
                 let font_prev = ctrl.borrow().font_index_before_settings;
                 w.set_settings_font_index(font_prev);
                 apply_font_index(&w, font_prev);
+                let saved = ctrl.borrow().settings.highlight.clone();
+                apply_highlight(&w, &saved, prev);
                 w.set_show_settings(false);
             }
         }
@@ -490,11 +501,60 @@ fn wire_callbacks(window: &MainWindow, ctrl: &Rc<RefCell<Controller>>) {
         }
     });
     window.on_theme_changed({
+        let ctrl = ctrl.clone();
         let handle = window.as_weak();
         move |idx| {
             if let Some(w) = handle.upgrade() {
                 // 0 = Light, 1 = Dark. Apply immediately for a live preview.
                 w.set_theme_dark(idx != 0);
+                let hl = ctrl.borrow().hl_edit.clone();
+                apply_highlight(&w, &hl, idx != 0);
+                show_highlight_row(&w, &hl, idx != 0);
+            }
+        }
+    });
+    window.on_highlight_hex_edited({
+        let ctrl = ctrl.clone();
+        let handle = window.as_weak();
+        move |text| {
+            if let Some(w) = handle.upgrade() {
+                let dark = w.get_settings_theme_index() != 0;
+                let ok = ctrl.borrow_mut().hl_edit.set(dark, text.as_str());
+                if ok {
+                    // Preview it, and update only the swatch so the field
+                    // being typed in keeps its caret.
+                    let hl = ctrl.borrow().hl_edit.clone();
+                    apply_highlight(&w, &hl, dark);
+                    let current = w.global::<Theme>().get_highlight().color();
+                    w.set_settings_hl_color(hl.color(dark).map(color).unwrap_or(current));
+                }
+            }
+        }
+    });
+    window.on_highlight_picked({
+        let ctrl = ctrl.clone();
+        let handle = window.as_weak();
+        move |hex| {
+            if let Some(w) = handle.upgrade() {
+                let dark = w.get_settings_theme_index() != 0;
+                if ctrl.borrow_mut().hl_edit.set(dark, hex.as_str()) {
+                    let hl = ctrl.borrow().hl_edit.clone();
+                    apply_highlight(&w, &hl, dark);
+                    show_highlight_row(&w, &hl, dark);
+                }
+            }
+        }
+    });
+    window.on_highlight_reset({
+        let ctrl = ctrl.clone();
+        let handle = window.as_weak();
+        move || {
+            if let Some(w) = handle.upgrade() {
+                let dark = w.get_settings_theme_index() != 0;
+                ctrl.borrow_mut().hl_edit.set(dark, "");
+                let hl = ctrl.borrow().hl_edit.clone();
+                apply_highlight(&w, &hl, dark);
+                show_highlight_row(&w, &hl, dark);
             }
         }
     });
@@ -1874,6 +1934,46 @@ fn dismiss_complete_dialog(ctrl: &Rc<RefCell<Controller>>, w: &MainWindow) {
     }
 }
 
+/// Use the user's Highlight color for the theme, or the OS one when blank.
+fn apply_highlight(w: &MainWindow, h: &UserHighlight, dark: bool) {
+    let theme = w.global::<Theme>();
+    match h.color(dark) {
+        Some(rgb) => {
+            theme.set_user_highlight(solid(rgb));
+            theme.set_user_highlight_text(solid(highlight::contrast_color(rgb)));
+            theme.set_has_user_highlight(true);
+        }
+        None => theme.set_has_user_highlight(false),
+    }
+}
+
+/// Show a theme's Highlight in the Settings row (blank hex = system color).
+fn show_highlight_row(w: &MainWindow, h: &UserHighlight, dark: bool) {
+    w.set_settings_hl_hex(SharedString::from(h.hex(dark)));
+    let current = w.global::<Theme>().get_highlight().color();
+    w.set_settings_hl_color(h.color(dark).map(color).unwrap_or(current));
+}
+
+fn color([r, g, b]: highlight::Rgb) -> slint::Color {
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+fn solid(rgb: highlight::Rgb) -> slint::Brush {
+    slint::Brush::SolidColor(color(rgb))
+}
+
+/// The palette popup's swatches.
+fn highlight_presets() -> ModelRc<Swatch> {
+    let swatches: Vec<Swatch> = highlight::PRESETS
+        .iter()
+        .map(|h| Swatch {
+            color: color(highlight::parse_hex(h).unwrap_or([128, 128, 128])),
+            hex: SharedString::from(*h),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(swatches))
+}
+
 fn apply_system_colors(w: &MainWindow) {
     if let Some(c) = crate::sys_colors::system_colors() {
         let theme = w.global::<Theme>();
@@ -2418,6 +2518,9 @@ fn open_settings_dialog(ctrl: &Rc<RefCell<Controller>>, w: &MainWindow) {
     w.set_settings_font_index(font_idx);
     apply_font_index(w, font_idx);
     ctrl.borrow_mut().font_index_before_settings = font_idx;
+    let hl = ctrl.borrow().settings.highlight.clone();
+    show_highlight_row(w, &hl, dark);
+    ctrl.borrow_mut().hl_edit = hl;
     w.set_show_settings(true);
 }
 
@@ -2432,12 +2535,15 @@ fn settings_save(ctrl: &Rc<RefCell<Controller>>, w: &MainWindow) {
         c.settings.tmdb_bearer_token = token.clone();
         c.settings.theme = if dark { "Dark".into() } else { "Light".into() };
         c.settings.font_size = crate::license_mgr::Settings::font_size_from_index(font_idx);
+        c.settings.highlight = c.hl_edit.clone();
         c.settings.save()
     };
     // Apply the chosen size (in case Save is clicked without a prior preview).
     apply_font_index(w, font_idx);
+    let hl = ctrl.borrow().settings.highlight.clone();
+    apply_highlight(w, &hl, dark);
     match result {
-        Ok(()) => w.set_status(SharedString::from("TMDB token saved.")),
+        Ok(()) => w.set_status(SharedString::from("Settings saved.")),
         Err(e) => w.set_status(SharedString::from(format!("Failed to save settings: {e}"))),
     }
     // Empty clears it, falling back to environment variables.

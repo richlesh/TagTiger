@@ -47,11 +47,22 @@ pub struct Prefs {
     /// the `TMDB_BEARER_TOKEN` / `TMDB_API_KEY` environment variables.
     #[serde(default)]
     pub tmdb_bearer_token: String,
+    /// The Highlight color per theme; blank follows the OS selection color.
+    /// Not written while both themes follow the OS.
+    #[serde(
+        default,
+        skip_serializing_if = "kit::highlight::UserHighlight::is_unset"
+    )]
+    pub highlight: kit::highlight::UserHighlight,
 }
 
 impl kit::AppSettings for Prefs {
     const SLUG: &'static str = "tagtiger";
     const LICENSE_SALT: &'static str = LICENSE_SALT;
+
+    fn sanitize(&mut self) {
+        self.highlight = std::mem::take(&mut self.highlight).sanitized();
+    }
 }
 
 #[cfg(test)]
@@ -72,6 +83,10 @@ mod tests {
         assert_eq!(saved["use_count"], 9);
         assert_eq!(saved["tmdb_bearer_token"], "tok");
         assert!(saved.get("tag_count").is_none());
+        assert!(
+            saved.get("highlight").is_none(),
+            "unset highlight is not written"
+        );
     }
 
     #[test]
