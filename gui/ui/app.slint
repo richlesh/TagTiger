@@ -21,43 +21,11 @@ import {
     StandardButton,
     Palette,
 } from "std-widgets.slint";
+import { Theme, Hyperlink, DialogScrim, ClipField } from "@glowingcat/theme.slint";
+import { AboutDialog, SplashDialog, LicenseDialog, SettingsDialog } from "@glowingcat/dialogs.slint";
 
-// App-wide theme colors, derived from the built-in Palette (whose color-scheme
-// the controller sets to match the Light/Dark setting). Custom surfaces (window
-// background, dialog cards, scrim, muted text, links) read from here so the
-// whole UI — not just the built-in widgets — follows the selected theme.
-export global Theme {
-    // True when the active color scheme is dark. Bound from MainWindow so the
-    // built-in Palette and our own colors stay in lockstep.
-    in property <bool> dark: true;
-
-    out property <brush> window-bg: Palette.background;
-    out property <brush> text: Palette.foreground;
-    out property <brush> muted-text: dark ? #9a9a9a : #666666;
-    out property <brush> card-bg: dark ? #262626 : #f4f4f4;
-    out property <brush> border: dark ? #4a4a4a : #cccccc;
-    out property <brush> scrim: dark ? #000000c0 : #00000060;
-    out property <brush> link: dark ? #5c9dff : #0a58ca;
-    out property <brush> link-hover: dark ? #7fb0ff : #3b7dd8;
-    out property <brush> hairline: dark ? #666666 : #cccccc;
-    out property <brush> hover-row: dark ? #ffffff14 : #00000010;
-    out property <brush> error-text: dark ? #e0a0a0 : #b00020;
-    out property <brush> placeholder-text: dark ? #999999 : #888888;
-    // System selection/highlight colors. The controller reads the real OS
-    // colors (macOS: NSColor.controlAccentColor / selectedContentBackgroundColor;
-    // other platforms via Slint's Palette) and pushes them in here so the whole
-    // UI matches the user's chosen accent/highlight color. When `has-sys-colors`
-    // is false we fall back to Slint's Palette defaults.
-    in property <bool> has-sys-colors: false;
-    in property <brush> sys-highlight: #808080;
-    in property <brush> sys-highlight-text: #ffffff;
-    in property <brush> sys-accent: #808080;
-
-    out property <brush> highlight: has-sys-colors ? sys-highlight : Palette.selection-background;
-    out property <brush> highlight-text: has-sys-colors ? sys-highlight-text : Palette.selection-foreground;
-    // Accent used for the progress bar fill and other filled indicators.
-    out property <brush> accent: has-sys-colors ? sys-accent : Palette.selection-background;
-}
+// Re-export the kit's Theme so Rust can push the OS colors into it.
+export { Theme }
 
 // Clipboard focus context: which target Cut/Copy/Paste act on, so the Edit menu
 // items enable/route correctly.
@@ -311,33 +279,6 @@ component PeopleRow inherits HorizontalBox {
         text: "Lock";
         checked <=> root.locked;
     }
-}
-
-// A clickable text link. Emits `activated` with the URL to open.
-component Hyperlink inherits TouchArea {
-    in property <string> text;
-    in property <string> url;
-    callback open-url(string);
-    mouse-cursor: pointer;
-    Text {
-        text: root.text;
-        color: touch-hover ? Theme.link-hover : Theme.link;
-        horizontal-alignment: center;
-    }
-    property <bool> touch-hover: root.has-hover;
-    clicked => { root.open-url(root.url); }
-}
-
-// A full-window dark scrim with a centered dark card. `dismiss` fires when the
-// scrim (outside the card) is clicked.
-component DialogScrim inherits Rectangle {
-    callback dismiss();
-    background: Theme.scrim;
-    // Catch clicks on the scrim so they don't fall through to the editor.
-    TouchArea {
-        clicked => { root.dismiss(); }
-    }
-    @children
 }
 
 // A square icon button that highlights in the system highlight color on hover.
@@ -1442,199 +1383,58 @@ export component MainWindow inherits Window {
     // Dialogs (overlays, rendered on top of the editor)
     // =====================================================================
 
-    // ---- About ----------------------------------------------------------
-    if root.show-about: DialogScrim {
-        dismiss => { root.about-ok(); }
-        Rectangle {
-            width: 280px;
-            height: about-col.preferred-height + 32px;
-            background: Theme.card-bg;
-            border-radius: 10px;
-            border-width: 1px;
-            border-color: Theme.border;
-            about-col := VerticalBox {
-                alignment: center;
-                spacing: 6px;
-                padding: 16px;
-                HorizontalBox {
-                    padding: 0px;
-                    alignment: center;
-                    Image { source: root.app-icon; width: 96px; height: 96px; }
-                }
-                Text { text: "TagTiger"; font-size: 20px; font-weight: 700; horizontal-alignment: center; }
-                Text { text: "Version " + root.app-version; color: Theme.muted-text; horizontal-alignment: center; }
-                Text { text: "©2026 Richard Lesh"; color: Theme.muted-text; horizontal-alignment: center; }
-                Text { text: "Built with Slint"; color: Theme.muted-text; horizontal-alignment: center; }
-                Hyperlink {
-                    text: "Glowing Cat Software";
-                    url: "https://glowingcat.com/TagTiger.html";
-                    open-url(u) => { root.open-url(u); }
-                }
-                Hyperlink {
-                    text: "Report issues on GitHub";
-                    url: "https://github.com/richlesh/TagTiger/issues";
-                    open-url(u) => { root.open-url(u); }
-                }
-                if root.about-licensed: Text {
-                    text: "Thank you for donating to\nGlowing Cat Software!";
-                    color: Theme.text;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                }
-                HorizontalBox {
-                    padding: 0px;
-                    alignment: center;
-                    Button { text: "OK"; min-width: 90px; clicked => { root.about-ok(); } }
-                }
-            }
-        }
+    // ---- About, Splash, License Key, Settings (shared GlowingCatRustKit dialogs)
+    if root.show-about: AboutDialog {
+        app-name: "TagTiger";
+        version: root.app-version;
+        icon: root.app-icon;
+        website: "https://glowingcat.com/TagTiger.html";
+        issues: "https://github.com/richlesh/TagTiger/issues";
+        licensed: root.about-licensed;
+        ok => { root.about-ok(); }
+        open-url(u) => { root.open-url(u); }
     }
 
-    // ---- Splash (startup / donation nag) --------------------------------
-    if root.show-splash: DialogScrim {
-        dismiss => { root.splash-dismiss(); }
-        Rectangle {
-            width: 280px;
-            height: splash-col.preferred-height + 32px;
-            background: Theme.card-bg;
-            border-radius: 10px;
-            border-width: 1px;
-            border-color: Theme.border;
-            splash-col := VerticalBox {
-                alignment: center;
-                spacing: 6px;
-                padding: 16px;
-                HorizontalBox {
-                    padding: 0px;
-                    alignment: center;
-                    Image { source: root.app-icon; width: 96px; height: 96px; }
-                }
-                Text { text: "TagTiger"; font-size: 20px; font-weight: 700; horizontal-alignment: center; }
-                Text { text: "Version " + root.app-version; color: Theme.muted-text; horizontal-alignment: center; }
-                HorizontalBox {
-                    padding: 0px;
-                    alignment: center;
-                    Text {
-                        text: "If you enjoy using this product please consider donating to help fund this and other open source projects.";
-                        color: Theme.text;
-                        wrap: word-wrap;
-                        horizontal-alignment: center;
-                        max-width: 200px;
-                    }
-                }
-                Hyperlink {
-                    text: "Donate at Glowing Cat Software";
-                    url: "https://glowingcat.com/TagTiger.html";
-                    open-url(u) => { root.open-url(u); }
-                }
-                HorizontalBox {
-                    padding: 0px;
-                    alignment: center;
-                    Button { text: "OK"; min-width: 90px; clicked => { root.splash-dismiss(); } }
-                }
-            }
-        }
+    if root.show-splash: SplashDialog {
+        app-name: "TagTiger";
+        version: root.app-version;
+        icon: root.app-icon;
+        website: "https://glowingcat.com/TagTiger.html";
+        ok => { root.splash-dismiss(); }
+        open-url(u) => { root.open-url(u); }
     }
 
-    // ---- License Key ----------------------------------------------------
-    if root.show-license: DialogScrim {
-        dismiss => { root.license-cancel(); }
-        Rectangle {
-            width: 360px;
-            height: lic-col.preferred-height + 32px;
-            background: Theme.card-bg;
-            border-radius: 10px;
-            border-width: 1px;
-            border-color: Theme.border;
-            lic-col := VerticalBox {
-                alignment: start;
-                spacing: 8px;
-                padding: 16px;
-                Text { text: "License Key"; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
-                Text { text: "Enter your email address and license key"; color: Theme.muted-text; horizontal-alignment: center; wrap: word-wrap; }
-                LineEdit {
-                    placeholder-text: "Your email address";
-                    text <=> root.license-email;
-                    edited => { root.license-key-edited(); }
-                }
-                LineEdit {
-                    placeholder-text: "XXXX-XXXX-XXXX-XXXX";
-                    text <=> root.license-key;
-                    edited => { root.license-key-edited(); }
-                    accepted => { if root.license-valid { root.license-save(); } }
-                }
-                Hyperlink {
-                    text: "Donate at Glowing Cat Software to get a license key.";
-                    url: "https://glowingcat.com/TagTiger.html";
-                    open-url(u) => { root.open-url(u); }
-                }
-                if root.license-msg != "": Text { text: root.license-msg; color: Theme.error-text; wrap: word-wrap; }
-                HorizontalBox {
-                    alignment: end;
-                    Button { text: "Cancel"; clicked => { root.license-cancel(); } }
-                    Button { text: "Save"; enabled: root.license-valid; clicked => { root.license-save(); } }
-                }
-            }
-        }
+    if root.show-license: LicenseDialog {
+        email <=> root.license-email;
+        key <=> root.license-key;
+        valid: root.license-valid;
+        message: root.license-msg;
+        website: "https://glowingcat.com/TagTiger.html";
+        key-edited => { root.license-key-edited(); }
+        save => { root.license-save(); }
+        cancel => { root.license-cancel(); }
+        open-url(u) => { root.open-url(u); }
     }
 
-    // ---- Settings -------------------------------------------------------
-    if root.show-settings: DialogScrim {
-        dismiss => { root.settings-cancel(); }
-        Rectangle {
-            width: 400px;
-            height: set-col.preferred-height + 32px;
-            background: Theme.card-bg;
-            border-radius: 10px;
-            border-width: 1px;
-            border-color: Theme.border;
-            set-col := VerticalBox {
-                alignment: start;
-                spacing: 8px;
-                padding: 16px;
-                Text { text: "Settings"; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
-                HorizontalBox {
-                    padding: 0px;
-                    spacing: 8px;
-                    Text { text: "Theme"; color: Theme.text; vertical-alignment: center; }
-                    ComboBox {
-                        horizontal-stretch: 1;
-                        model: ["Light", "Dark"];
-                        current-index <=> root.settings-theme-index;
-                        // Apply live so the user sees the change immediately.
-                        selected(v) => { root.theme-changed(self.current-index); }
-                    }
-                }
-                HorizontalBox {
-                    padding: 0px;
-                    spacing: 8px;
-                    Text { text: "Font Size"; color: Theme.text; vertical-alignment: center; }
-                    ComboBox {
-                        horizontal-stretch: 1;
-                        model: ["System", "Small", "Medium", "Large"];
-                        current-index <=> root.settings-font-index;
-                        // Apply live so the user sees the change immediately.
-                        selected(v) => { root.font-size-changed(self.current-index); }
-                    }
-                }
-                Text { text: "TMDB Bearer Token"; color: Theme.text; }
-                LineEdit {
-                    placeholder-text: "Paste your v4 read access token";
-                    input-type: password;
-                    text <=> root.settings-token;
-                    accepted => { root.settings-save(); }
-                }
-                Hyperlink {
-                    text: "To get a TMDB API Read Access Token…";
-                    url: "https://www.themoviedb.org/settings/api";
-                    open-url(u) => { root.open-url(u); }
-                }
-                HorizontalBox {
-                    alignment: end;
-                    Button { text: "Cancel"; clicked => { root.settings-cancel(); } }
-                    Button { text: "Save"; clicked => { root.settings-save(); } }
-                }
-            }
+    if root.show-settings: SettingsDialog {
+        card-width: 400px;
+        theme-index <=> root.settings-theme-index;
+        font-index <=> root.settings-font-index;
+        theme-changed(i) => { root.theme-changed(i); }
+        font-size-changed(i) => { root.font-size-changed(i); }
+        save => { root.settings-save(); }
+        cancel => { root.settings-cancel(); }
+        Text { text: "TMDB Bearer Token"; color: Theme.text; }
+        LineEdit {
+            placeholder-text: "Paste your v4 read access token";
+            input-type: password;
+            text <=> root.settings-token;
+            accepted => { root.settings-save(); }
+        }
+        Hyperlink {
+            text: "To get a TMDB API Read Access Token…";
+            url: "https://www.themoviedb.org/settings/api";
+            open-url(u) => { root.open-url(u); }
         }
     }
 
