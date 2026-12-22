@@ -218,7 +218,21 @@ struct Controller {
 
 /// Build the window, wire up the worker + callbacks, and run the event loop.
 pub fn run() -> Result<(), slint::PlatformError> {
+    // macOS: build the winit backend ourselves with Slint's default menu bar
+    // off. Otherwise Slint installs its own app menu and takes muda's event
+    // handler, and the native menu (macos_menu.rs) would never get clicks.
+    #[cfg(target_os = "macos")]
+    {
+        let backend = i_slint_backend_winit::Backend::builder()
+            .with_default_menu_bar(false)
+            .build()?;
+        slint::platform::set_platform(Box::new(backend))
+            .expect("the Slint platform/backend must not be initialized yet");
+    }
+
     let window = MainWindow::new()?;
+    #[cfg(not(target_os = "macos"))]
+    window.set_use_slint_menubar(true);
 
     // macOS: (re)install the Open-Documents Apple Event handler now that the
     // backend has created NSApplication, so it wins over AppKit's default
@@ -316,6 +330,19 @@ pub fn run() -> Result<(), slint::PlatformError> {
     window.set_highlight_presets(highlight_presets());
 
     wire_callbacks(&window, &ctrl);
+
+    // macOS: the native menu bar, kept in step with the window's state.
+    #[cfg(target_os = "macos")]
+    let _macos_menu = {
+        let menu = crate::macos_menu::install(&window);
+        let weak = window.as_weak();
+        window.on_menu_state_changed(move || {
+            if let Some(w) = weak.upgrade() {
+                crate::macos_menu::sync(&w);
+            }
+        });
+        menu
+    };
 
     // Startup splash for unlicensed users (auto-dismisses after 20s via a
     // one-shot timer; also dismissable by clicking the scrim/Close).
@@ -860,15 +887,6 @@ fn drain_events(ctrl: &Rc<RefCell<Controller>>, w: &MainWindow) {
     // launch argument. Drained here since this runs on the UI thread every tick.
     #[cfg(target_os = "macos")]
     {
-        // Keep the native app-menu customizations in place (muda rebuilds the
-        // menu on property changes): About -> our dialog, plus a Settings item.
-        crate::macos_menu::enforce_app_menu();
-        if crate::macos_menu::take_about_requested() {
-            w.set_show_about(true);
-        }
-        if crate::macos_menu::take_settings_requested() {
-            open_settings_dialog(ctrl, w);
-        }
         for path in crate::macos_open::take_pending() {
             if is_movie_path(&path) && path.exists() {
                 let c = ctrl.borrow();

@@ -609,8 +609,21 @@ export component MainWindow inherits Window {
     // True on macOS, where About/Quit live in the application menu rather than
     // the File/Help menus.
     in property <bool> is-macos: false;
+    // The declarative menu bar is used on Windows and Linux. macOS gets a
+    // native one (see macos_menu.rs), kept in step through
+    // `menu-state-changed`.
+    in property <bool> use-slint-menubar: false;
+    callback menu-state-changed();
+    // Everything the native menu's enabled states depend on, so one `changed`
+    // handler sees any of them change.
+    property <string> menu-state:
+        (root.file-loaded ? "f" : "-") + (root.writing ? "w" : "-")
+        + (root.can-undo ? "u" : "-") + (root.can-redo ? "r" : "-")
+        + (ClipCtx.can-cut ? "x" : "-") + (ClipCtx.can-copy ? "c" : "-")
+        + (ClipCtx.can-paste ? "v" : "-") + (root.show-install-cli ? "i" : "-");
+    changed menu-state => { root.menu-state-changed(); }
 
-    MenuBar {
+    if root.use-slint-menubar: MenuBar {
         Menu {
             title: "File";
             MenuItem {

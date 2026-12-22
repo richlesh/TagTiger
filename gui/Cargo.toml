@@ -40,6 +40,11 @@ objc2-foundation = { version = "0.2.2", features = ["NSAppleEventDescriptor", "N
 objc2-app-kit = { version = "0.2.2", features = ["NSPasteboard", "NSPasteboardItem", "NSView", "NSWindow", "NSResponder", "NSDragging", "NSMenu", "NSMenuItem", "NSApplication", "NSColor", "NSColorSpace", "NSFont"] }
 # Obtain the NSView from the Slint window for native file drag-and-drop.
 raw-window-handle = "0.6"
+# Native macOS menu bar. Pinned to the exact versions Slint 1.18's winit
+# backend uses, so there is one muda (its MenuEvent channel is process-global)
+# and we can turn off Slint's own menu bar.
+muda = "=0.19.3"
+i-slint-backend-winit = "=1.18.1"
 
 # Windows: read the user's accent / highlight colors (DWM + system colors) so
 # the app's highlights and progress bar match the OS. Version matches Slint's

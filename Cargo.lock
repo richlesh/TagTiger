@@ -1908,8 +1908,8 @@ dependencies = [
 
 [[package]]
 name = "glowingcat-rust-kit"
-version = "2.3.0"
-source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.3.0#d86d1da13b30fa387efcae11fa93b344f3f85fb5"
+version = "2.4.0"
+source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.4.0#409a01324b18911aac5a91005b3dae59fc667dac"
 dependencies = [
  "dirs",
  "hmac",
@@ -1926,8 +1926,8 @@ dependencies = [
 
 [[package]]
 name = "glowingcat-rust-kit-build"
-version = "2.3.0"
-source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.3.0#d86d1da13b30fa387efcae11fa93b344f3f85fb5"
+version = "2.4.0"
+source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=2.4.0#409a01324b18911aac5a91005b3dae59fc667dac"
 dependencies = [
  "embed-resource",
  "slint-build",
@@ -5383,7 +5383,9 @@ dependencies = [
  "futures",
  "glowingcat-rust-kit",
  "glowingcat-rust-kit-build",
+ "i-slint-backend-winit",
  "image",
+ "muda",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",

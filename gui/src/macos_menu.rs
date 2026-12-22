@@ -1,168 +1,178 @@
-//! macOS application-menu integration.
+//! Native macOS menu bar (built with [`muda`]).
 //!
-//! On macOS the bold, leftmost menu — the *application menu* — is created and
-//! owned by Slint's winit backend via the `muda` crate, not by our Slint
-//! `MenuBar`. Two consequences we care about:
+//! The App and Help menus come from GlowingCatRustKit; this file adds
+//! TagTiger's File and Edit menus and the Install Command-Line Tool item, and
+//! routes the clicks. On Windows and Linux the declarative Slint `MenuBar` in
+//! `app.slint` is used instead.
 //!
-//! 1. **Title.** muda titles the app menu (and its "About …"/"Hide …"/"Quit …"
-//!    items) from `NSRunningApplication.localizedName`, i.e. the bundle's
-//!    `CFBundleName`. Inside the shipped, notarized `TagTiger.app` that is
-//!    already "TagTiger" (see `packaging/macos_bundle.sh`), so the menu reads
-//!    "TagTiger". Only an *unbundled* `cargo run` shows the raw executable name
-//!    ("tagtiger-gui"); that is a dev-only cosmetic and not settable without
-//!    private APIs, so we leave it.
+//! The File and Edit items are enabled exactly like their Slint counterparts.
+//! That matters for Cut, Copy and Paste: they are enabled only for a selected
+//! poster, so while a text field is focused their Cmd-X/C/V shortcuts are not
+//! taken by the menu and reach the field (see `ClipCtx` in `app.slint`). The
+//! window calls [`sync`] whenever any of those states change.
 //!
-//! 2. **About action.** muda wires the app-menu "About" item to AppKit's
-//!    generic `orderFrontStandardAboutPanel:`. We want it to open *our* About
-//!    dialog instead. muda rebuilds the whole menu whenever a menu property
-//!    changes (e.g. our Undo/Redo `enabled` bindings), so a one-shot patch is
-//!    wiped out. Instead `enforce_about_override` runs each UI tick and, only
-//!    when needed, re-points the app-menu About item's target/action at our
-//!    handler. It's idempotent and cheap (a couple of ObjC message sends, and
-//!    only a mutation when muda has just rebuilt the menu).
-//!
-//! The click sets an atomic flag drained by the controller (`take_about_requested`),
-//! which keeps this module free of any `!Send` Slint handles — the menu action
-//! and the drain both run on the main thread.
+//! muda is pinned to the version Slint's winit backend uses, so there is one
+//! muda and its global `MenuEvent` channel is ours (Slint's default menu bar
+//! is turned off in `app::run`).
 
 #![cfg(target_os = "macos")]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::RefCell;
 
-use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, Sel};
-use objc2::{msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
-use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem};
-use objc2_foundation::{MainThreadMarker, NSString};
+use glowingcat_rust_kit::menu_macos::{self, Quit, StandardItem};
+use muda::{
+    accelerator::{Accelerator, Code, Modifiers},
+    Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+};
+use slint::ComponentHandle;
 
-/// Set by our "About" action; polled/cleared by the controller which then shows
-/// the About dialog.
-static ABOUT_REQUESTED: AtomicBool = AtomicBool::new(false);
-/// Set by our "Settings…" app-menu item (macOS puts Settings in the app menu).
-static SETTINGS_REQUESTED: AtomicBool = AtomicBool::new(false);
+use crate::app::{ClipCtx, MainWindow};
 
-/// True if the native About item has been chosen since the last check (clears
-/// the flag). Called from the UI event loop (see app.rs `drain_events`).
-pub fn take_about_requested() -> bool {
-    ABOUT_REQUESTED.swap(false, Ordering::Relaxed)
+const ID_OPEN: &str = "file.open";
+const ID_WRITE: &str = "file.write";
+const ID_SEARCH: &str = "file.search";
+const ID_UNDO: &str = "edit.undo";
+const ID_REDO: &str = "edit.redo";
+const ID_CUT: &str = "edit.cut";
+const ID_COPY: &str = "edit.copy";
+const ID_PASTE: &str = "edit.paste";
+const ID_INSTALL_CLI: &str = "help.install_cli";
+
+/// The items whose enabled state follows the window.
+struct Items {
+    open: MenuItem,
+    write: MenuItem,
+    search: MenuItem,
+    undo: MenuItem,
+    redo: MenuItem,
+    cut: MenuItem,
+    copy: MenuItem,
+    paste: MenuItem,
+    install_cli: MenuItem,
 }
-
-/// True if the app-menu Settings item has been chosen since the last check.
-pub fn take_settings_requested() -> bool {
-    SETTINGS_REQUESTED.swap(false, Ordering::Relaxed)
-}
-
-// A process-lifetime Objective-C object that receives the About/Settings actions.
-objc2::declare_class!(
-    struct MenuTarget;
-
-    unsafe impl ClassType for MenuTarget {
-        type Super = NSObject;
-        type Mutability = mutability::InteriorMutable;
-        const NAME: &'static str = "TagTigerMenuTarget";
-    }
-
-    impl DeclaredClass for MenuTarget {}
-
-    unsafe impl MenuTarget {
-        #[method(tigerAbout:)]
-        unsafe fn tiger_about(&self, _sender: *mut AnyObject) {
-            ABOUT_REQUESTED.store(true, Ordering::Relaxed);
-        }
-
-        #[method(tigerSettings:)]
-        unsafe fn tiger_settings(&self, _sender: *mut AnyObject) {
-            SETTINGS_REQUESTED.store(true, Ordering::Relaxed);
-        }
-    }
-);
 
 thread_local! {
-    /// Our shared action target, created lazily on the main thread.
-    static TARGET: Retained<MenuTarget> =
-        unsafe { msg_send_id![MenuTarget::alloc(), init] };
+    static ITEMS: RefCell<Option<Items>> = const { RefCell::new(None) };
 }
 
-/// Keep the app-menu customizations in place (idempotent, safe every UI tick):
-///   1. Re-point the "About" item at our dialog.
-///   2. Insert a "Settings…" item (Cmd+,) right after About, per macOS
-///      convention. muda rebuilds the menu on property changes, so we re-apply
-///      whenever our items are missing.
-pub fn enforce_app_menu() {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
+fn item(id: &str, title: &str, accel: Option<Accelerator>) -> MenuItem {
+    MenuItem::with_id(id, title, false, accel)
+}
+
+fn cmd(code: Code) -> Option<Accelerator> {
+    Some(Accelerator::new(Some(Modifiers::META), code))
+}
+
+/// Build the menu bar, install it, and route its clicks to `window`. Keep the
+/// returned menu alive for the life of the app.
+pub fn install(window: &MainWindow) -> Menu {
+    let parts = menu_macos::standard_parts("TagTiger", Quit::System, false);
+    let items = Items {
+        open: item(ID_OPEN, "Open…", cmd(Code::KeyO)),
+        write: item(ID_WRITE, "Write Tags", cmd(Code::KeyS)),
+        search: item(ID_SEARCH, "Search TMDB", cmd(Code::KeyF)),
+        undo: item(ID_UNDO, "Undo", cmd(Code::KeyZ)),
+        redo: item(
+            ID_REDO,
+            "Redo",
+            Some(Accelerator::new(
+                Some(Modifiers::META | Modifiers::SHIFT),
+                Code::KeyZ,
+            )),
+        ),
+        cut: item(ID_CUT, "Cut", cmd(Code::KeyX)),
+        copy: item(ID_COPY, "Copy", cmd(Code::KeyC)),
+        paste: item(ID_PASTE, "Paste", cmd(Code::KeyV)),
+        install_cli: item(ID_INSTALL_CLI, "Install Command-Line Tool…", None),
     };
-    unsafe {
-        let app = NSApplication::sharedApplication(mtm);
-        let Some(main_menu): Option<Retained<NSMenu>> = app.mainMenu() else {
-            return;
-        };
-        if main_menu.numberOfItems() == 0 {
-            return;
-        }
-        let Some(app_item) = main_menu.itemAtIndex(0) else {
-            return;
-        };
-        let Some(app_menu): Option<Retained<NSMenu>> = app_item.submenu() else {
-            return;
-        };
-        if app_menu.numberOfItems() == 0 {
-            return;
-        }
-        // muda lays the app menu out as [About, sep, Services, …].
-        let Some(about_item) = app_menu.itemAtIndex(0) else {
-            return;
-        };
 
-        let about_sel: Sel = sel!(tigerAbout:);
-        let settings_sel: Sel = sel!(tigerSettings:);
+    // File and Edit go after the App menu (position 0), before Help.
+    let file_menu = Submenu::new("File", true);
+    file_menu
+        .append_items(&[
+            &items.open,
+            &items.write,
+            &items.search,
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::close_window(None),
+        ])
+        .unwrap();
+    parts.menu.insert(&file_menu, 1).unwrap();
+    let edit_menu = Submenu::new("Edit", true);
+    edit_menu
+        .append_items(&[
+            &items.undo,
+            &items.redo,
+            &PredefinedMenuItem::separator(),
+            &items.cut,
+            &items.copy,
+            &items.paste,
+        ])
+        .unwrap();
+    parts.menu.insert(&edit_menu, 2).unwrap();
+    parts.help.append(&items.install_cli).unwrap();
 
-        let about_action: Sel = msg_send![&about_item, action];
-        let about_ok = about_action == about_sel;
+    parts.menu.init_for_nsapp();
+    ITEMS.with(|i| *i.borrow_mut() = Some(items));
+    sync(window);
+    install_event_handler(window);
+    parts.menu
+}
 
-        // Is our Settings item already present at index 1?
-        let settings_present = if app_menu.numberOfItems() > 1 {
-            if let Some(it) = app_menu.itemAtIndex(1) {
-                let a: Sel = msg_send![&it, action];
-                a == settings_sel
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+/// Enable the File and Edit items to match the window, the same way the Slint
+/// menu bar does on Windows and Linux.
+pub fn sync(w: &MainWindow) {
+    let clip = w.global::<ClipCtx>();
+    let ready = w.get_file_loaded() && !w.get_writing();
+    ITEMS.with(|i| {
+        let i = i.borrow();
+        let Some(i) = i.as_ref() else { return };
+        i.open.set_enabled(!w.get_writing());
+        i.write.set_enabled(ready);
+        i.search.set_enabled(ready);
+        i.undo.set_enabled(w.get_can_undo());
+        i.redo.set_enabled(w.get_can_redo());
+        i.cut.set_enabled(clip.get_can_cut());
+        i.copy.set_enabled(clip.get_can_copy());
+        i.paste.set_enabled(clip.get_can_paste());
+        i.install_cli.set_enabled(w.get_show_install_cli());
+    });
+}
 
-        if about_ok && settings_present {
-            return; // Nothing to do since muda's last rebuild.
-        }
-
-        TARGET.with(|target| {
-            let target_obj: &AnyObject = target;
-
-            if !about_ok {
-                let _: () = msg_send![&about_item, setTarget: target_obj];
-                let _: () = msg_send![&about_item, setAction: about_sel];
-            }
-
-            if !settings_present {
-                // Build "Settings…" (Cmd+,) and insert it right after About,
-                // followed by a separator, matching macOS conventions.
-                let title = NSString::from_str("Settings…");
-                let key = NSString::from_str(",");
-                let item: Retained<NSMenuItem> = {
-                    let alloc = mtm.alloc::<NSMenuItem>();
-                    msg_send_id![
-                        alloc,
-                        initWithTitle: &*title,
-                        action: settings_sel,
-                        keyEquivalent: &*key,
-                    ]
-                };
-                let _: () = msg_send![&item, setTarget: target_obj];
-                app_menu.insertItem_atIndex(&item, 1);
-                let sep = NSMenuItem::separatorItem(mtm);
-                app_menu.insertItem_atIndex(&sep, 2);
+/// Receive muda menu events and handle them on the Slint event loop.
+fn install_event_handler(window: &MainWindow) {
+    let weak = window.as_weak();
+    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        let weak = weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(window) = weak.upgrade() {
+                dispatch(&window, &event.id);
             }
         });
+    }));
+}
+
+/// Route a menu id to the window. Predefined items (Quit, Hide, …) are handled
+/// by macOS itself.
+fn dispatch(w: &MainWindow, id: &MenuId) {
+    let id = id.as_ref();
+    match menu_macos::standard_item(id) {
+        Some(StandardItem::About) => w.set_show_about(true),
+        Some(StandardItem::Settings) => w.invoke_open_settings(),
+        Some(StandardItem::License) => w.invoke_open_license(),
+        // TagTiger uses the system Quit and has no kit Edit menu.
+        Some(_) => {}
+        None => match id {
+            ID_OPEN => w.invoke_open_file(),
+            ID_WRITE => w.invoke_write_tags(),
+            ID_SEARCH => w.invoke_title_search(),
+            ID_UNDO => w.invoke_do_undo(),
+            ID_REDO => w.invoke_do_redo(),
+            ID_CUT => w.invoke_do_cut(),
+            ID_COPY => w.invoke_do_copy(),
+            ID_PASTE => w.invoke_do_paste(),
+            ID_INSTALL_CLI => w.invoke_install_cli(),
+            _ => {}
+        },
     }
 }
