@@ -152,7 +152,7 @@ operations.
 
 ## Platform support & packaging
 
-CI builds five targets and publishes them on tagged releases (`vX.Y.Z`):
+CI builds five targets and publishes them on tagged releases (`X.Y.Z`):
 
 | OS      | x86-64                        | ARM64                          |
 |---------|-------------------------------|--------------------------------|
@@ -177,8 +177,12 @@ installer (`TagTiger-<arch>-Setup.exe`) that lets you install the GUI, the
 macOS binaries are intentionally not published — Gatekeeper quarantines them, so
 everything ships inside the notarized `.dmg`.
 
-Releases are cut from the **Release** workflow: run it manually with a version
-(the tag is created and pushed for you) or push a `vX.Y.Z` tag directly.
+Releases are cut from the **Release** workflow, which calls GlowingCatRustKit's
+shared release workflow: run it manually with a version (the tag is created and
+pushed for you), or push an `X.Y.Z` tag directly. Ticking "Dry run" builds and
+packages everything without committing, tagging or publishing. App names and
+IDs come from `[package.metadata.glowingcat]` in `gui/Cargo.toml`, and the
+`.app` + `.dmg` are built by the kit's `packaging/macos_bundle.sh`.
 
 ### Code signing
 
@@ -186,7 +190,7 @@ Code signing is wired into the release workflow and activates when the relevant
 secrets are configured (builds are produced unsigned otherwise):
 
 - **macOS** — the `.app` and `.dmg` are codesigned with a Developer ID
-  Application certificate (hardened runtime + `packaging/entitlements.plist`),
+  Application certificate (hardened runtime + the kit's default entitlements),
   then notarized with `notarytool` and stapled. Secrets: `APPLE_CERTIFICATE_BASE64`,
   `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_KEY`,
   `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`.

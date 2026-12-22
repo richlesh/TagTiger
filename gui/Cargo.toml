@@ -62,6 +62,17 @@ zbus = { version = "5.14", default-features = false, features = ["async-io", "bl
 glowingcat-rust-kit-build.workspace = true
 
 # Package metadata for cargo-deb / cargo-generate-rpm (Linux installers).
+# Packaging metadata read by GlowingCatRustKit's release workflow and
+# packaging scripts (see its packaging/meta.py).
+[package.metadata.glowingcat]
+name = "TagTiger"
+slug = "tagtiger"
+bundle_id = "com.tagtiger.gui"
+cli = "tagtiger"
+# Help > Install Command-Line Tool... links /usr/local/bin/tagtiger to this.
+macos_cli = "MacOS/tagtiger-cli"
+info_plist_extra = "packaging/Info-extra.plist"
+
 [package.metadata.deb]
 section = "video"
 priority = "optional"
