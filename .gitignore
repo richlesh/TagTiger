@@ -15,4 +15,3 @@ generate_license_key.py
 .idea/
 .vscode/
 *.swp
-.cargo/config.toml
