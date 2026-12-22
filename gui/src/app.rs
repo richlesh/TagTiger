@@ -1246,9 +1246,8 @@ fn drain_events(ctrl: &Rc<RefCell<Controller>>, w: &MainWindow) {
                     // Count each successful write and persist it. Unlicensed
                     // users see the donation splash every 5th write, deferred
                     // until the completion dialog is dismissed.
-                    c.settings.tag_count = c.settings.tag_count.wrapping_add(1);
+                    let show_splash = c.settings.register_use(crate::license_mgr::NAG_EVERY);
                     let _ = c.settings.save();
-                    let show_splash = !c.settings.is_licensed() && c.settings.tag_count % 5 == 0;
                     c.splash_pending = show_splash;
                     (name, how, show_splash)
                 };
@@ -2235,11 +2234,10 @@ fn request_visible_thumbs(
             return;
         };
         // Collect (index, url) for visible, not-yet-requested tiles.
-        for i in first..=last {
+        for (i, art) in meta.artwork.iter().enumerate().take(last + 1).skip(first) {
             if c.thumb_requested.get(i).copied().unwrap_or(true) {
                 continue;
             }
-            let art = &meta.artwork[i];
             let url = art.thumb_url.clone().unwrap_or_else(|| art.url.clone());
             to_fetch.push((i, url));
         }

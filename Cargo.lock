@@ -1712,6 +1712,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "glowingcat-rust-kit"
+version = "1.0.0"
+source = "git+https://github.com/richlesh/GlowingCatRustKit?tag=1.0.0#d567d04b0befe37a68ed1f7ff530890bed805e8a"
+dependencies = [
+ "dirs",
+ "hmac",
+ "objc2-app-kit 0.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "windows",
+ "zbus",
+]
+
+[[package]]
 name = "glutin"
 version = "0.32.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4969,7 +4984,7 @@ dependencies = [
  "dirs",
  "embed-resource",
  "futures",
- "hmac",
+ "glowingcat-rust-kit",
  "image",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
@@ -4980,7 +4995,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sha2",
  "slint",
  "slint-build",
  "tagtiger-core",

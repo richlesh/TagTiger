@@ -10,18 +10,14 @@
 mod app;
 mod license;
 mod license_mgr;
-#[cfg(target_os = "linux")]
-mod linux_theme;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 #[cfg(target_os = "macos")]
 mod macos_open;
-#[cfg(target_os = "macos")]
-mod macos_theme;
-mod sys_colors;
-#[cfg(target_os = "windows")]
-mod win_theme;
 mod worker;
+
+// The OS accent colors and font size come from GlowingCatRustKit.
+use glowingcat_rust_kit::sys_colors;
 
 fn main() -> Result<(), slint::PlatformError> {
     // Install the rustls `ring` crypto provider process-wide (reqwest is built
